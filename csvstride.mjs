@@ -48,5 +48,25 @@ export async function createCsvstride(source = new URL('./csvstride.wasm', impor
     if(keys.includes('')||new Set(keys).size!==keys.length)throw RangeError('Expected unique nonempty headers')
     return rows.map(row=>Object.fromEntries(keys.map((key,i)=>[key,row[i]])))
   }
-  return {parse,records}
+  function write(rows,{delimiter=','}={}) {
+    if(!Array.isArray(rows)||![',','\t',';','|'].includes(delimiter))throw TypeError('Expected rows and a supported delimiter')
+    if(!rows.length)return ''
+    const width=rows[0]?.length
+    if(!width||width*rows.length>500000)throw RangeError('Invalid field count')
+    const cells=[]
+    let size=0
+    for(const row of rows){
+      if(!Array.isArray(row)||row.length!==width)throw RangeError('Expected rectangular rows')
+      for(const cell of row){
+        if(typeof cell!=='string'||cell.includes('\0'))throw TypeError('Expected NUL-free string cells')
+        size+=cell.length+1
+        if(size>4194304)throw RangeError('Input exceeds 4 MiB')
+        cells.push(cell)
+      }
+    }
+    const input=bytes(cells.join('\0')+'\0')
+    const writeTo=(args,p,n)=>e.csv_write(...args,width,delimiter.charCodeAt(0),p,n)
+    return invoke([input],invoke([input],0,writeTo),writeTo)
+  }
+  return {parse,records,write}
 }
