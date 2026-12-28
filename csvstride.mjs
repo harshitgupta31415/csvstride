@@ -68,5 +68,55 @@ export async function createCsvstride(source = new URL('./csvstride.wasm', impor
     const writeTo=(args,p,n)=>e.csv_write(...args,width,delimiter.charCodeAt(0),p,n)
     return invoke([input],invoke([input],0,writeTo),writeTo)
   }
-  return {parse,records,write}
+
+  async function* stream(chunks,{delimiter=',',maxRecordBytes=4194304}={}){
+    if(![',','\t',';','|'].includes(delimiter)||!Number.isInteger(maxRecordBytes)||
+      maxRecordBytes<1||maxRecordBytes>4194304)throw RangeError('Invalid streaming options')
+    const utf8=new TextDecoder('utf-8',{fatal:true}),part=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true})
+    let state=0,row=[],field='',width=0,dirty=false,size=0,line=1
+    function complete(){
+      row.push(field)
+      width||=row.length
+      if(row.length!==width)throw SyntaxError('Width mismatch at record '+line)
+      const result=row
+      row=[];field='';dirty=false;size=0;line++
+      return result
+    }
+    for await(const chunk of chunks){
+      if(!(chunk instanceof Uint8Array))throw TypeError('Expected Uint8Array')
+      for(let offset=0;offset<chunk.length;offset+=65536){
+        const data=encoder.encode(utf8.decode(chunk.subarray(offset,offset+65536),{stream:true}))
+        const len=data.length
+        if(!len)continue
+        const p=e.blood_alloc(2*len,16)
+        if(!p)throw RangeError('Insufficient memory')
+        let codes
+        try{
+          new Uint8Array(e.memory.buffer,p,len).set(data)
+          state=e.csv_step(p,len,delimiter.charCodeAt(0),state,p+len,len)
+          if(state<0)throw SyntaxError('Invalid CSV in chunk starting at record '+line)
+          codes=new Uint8Array(e.memory.buffer,p+len,len).slice()
+        }finally{e.blood_free(p,2*len)}
+        let start=0
+        for(let i=0;i<len;i++){
+          const code=codes[i]
+          if(code!==3&&++size>maxRecordBytes)throw RangeError('Record too large at '+line)
+          if(code===1){dirty=true;continue}
+          if(i>start)field+=part.decode(data.subarray(start,i))
+          start=i+1
+          if(code===3)yield complete()
+          else if(code===2){
+            if(row.length>=499999)throw RangeError('Too many fields')
+            row.push(field);field='';dirty=true
+          }else if(data[i]===34)dirty=true
+          else size=0
+        }
+        if(start<len)field+=part.decode(data.subarray(start))
+      }
+    }
+    utf8.decode()
+    if(state===2)throw SyntaxError('Unterminated quote at record '+line)
+    if(dirty)yield complete()
+  }
+  return {parse,records,write,stream}
 }
