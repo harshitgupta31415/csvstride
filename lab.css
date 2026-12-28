@@ -32,6 +32,7 @@ button{background:#3c1d20;border:1px solid #ad4c3d;color:#fff0e0;padding:9px 14p
 
 textarea{font:16px/1.55 monospace;tab-size:12;padding:18px;display:block;box-sizing:border-box;width:100%;border:1px solid #793737;border-radius:10px;background:#130609;color:#ffe3ce;resize:vertical;margin:10px 0 20px}
 .actions{display:flex;gap:12px;flex-wrap:wrap}
+.actions button:disabled{opacity:.55;cursor:not-allowed}
 #run{background:#c81c20;color:white;border-color:#f66150}
 #preview{white-space:pre-wrap;overflow-wrap:anywhere;min-height:50px;padding:16px;background:#2b0e15;border-radius:12px}
 #preview td,#preview th{text-align:left;padding:10px}
