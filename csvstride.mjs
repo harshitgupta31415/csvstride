@@ -118,5 +118,38 @@ export async function createCsvstride(source = new URL('./csvstride.wasm', impor
     if(state===2)throw SyntaxError('Unterminated quote at record '+line)
     if(dirty)yield complete()
   }
-  return {parse,records,write,stream}
+
+  function inspect(text){
+    if(bytes(text).length>4194304)throw RangeError('Use at most 4 MiB of complete records')
+    const possible=[]
+    for(const delimiter of [',','\t',';','|']){
+      let rows
+      try{rows=parse(text,{delimiter,strict:false})}catch(error){
+        if(!(error instanceof RangeError))throw error
+        continue
+      }
+      const columns=rows[0]?.length
+      if(!columns||columns<2||rows.length<2)continue
+      const mismatches=[]
+      for(let i=1;i<rows.length;i++)if(rows[i].length!==columns)
+        mismatches.push({record:i+1,actual:rows[i].length,expected:columns})
+      const names=rows[0],seen=new Set(),invalidHeaders=[]
+      for(const [i,name] of names.entries()){
+        if(!name||seen.has(name))invalidHeaders.push({index:i,name})
+        seen.add(name)
+      }
+      possible.push({delimiter,columns,records:rows.length-1,invalidHeaders,mismatches})
+    }
+    const clean=possible.filter(a=>a.mismatches.length===0)
+    const chosen=clean.length===1?clean[0]:null
+    return {status:chosen?(chosen.invalidHeaders.length?'invalid-header':'ready'):
+      clean.length>1?'ambiguous':possible.length?'uneven':'unknown',
+      delimiter:chosen?.delimiter??null,candidates:possible}
+  }
+  function autoRecords(text){
+    const info=inspect(text)
+    if(info.status!=='ready')throw Object.assign(new RangeError('Cannot infer delimiter: '+info.status),{info})
+    return records(text,{delimiter:info.delimiter})
+  }
+  return {parse,records,write,stream,inspect,autoRecords}
 }
