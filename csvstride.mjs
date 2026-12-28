@@ -151,5 +151,38 @@ export async function createCsvstride(source = new URL('./csvstride.wasm', impor
     if(info.status!=='ready')throw Object.assign(new RangeError('Cannot infer delimiter: '+info.status),{info})
     return records(text,{delimiter:info.delimiter})
   }
-  return {parse,records,write,stream,inspect,autoRecords}
+
+  async function* writeStream(source,{delimiter=',',targetBytes=65536,maxRows=1024,signal}={}){
+    if(![',',';','|','\t'].includes(delimiter)||!Number.isInteger(targetBytes)||targetBytes<1||
+        targetBytes>4194304||!Number.isInteger(maxRows)||maxRows<1||maxRows>10000)
+      throw RangeError('Invalid export budget')
+    let width,batch=[],size=0,number=0
+    signal?.throwIfAborted()
+    for await(const row of source){
+      signal?.throwIfAborted()
+      number++
+      if(!Array.isArray(row)||!row.length||row.length>500000||width!==undefined&&width!==row.length)
+        throw RangeError('Invalid width at record '+number)
+      width=row.length
+      const current=row.slice()
+      let cost=width-1
+      for(const cell of current){
+        if(typeof cell!=='string'||cell.length>4194304||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(cell))
+          throw TypeError('Invalid cell at record '+number)
+        cost+=bytes(cell).length+2
+        for(let i=0;i<cell.length;i++)if(cell.charCodeAt(i)===34)cost++
+        if(cost>4194304)throw RangeError('Oversized record '+number)
+      }
+      if(batch.length&&(batch.length>=maxRows||size+2+cost>targetBytes||(batch.length+1)*width>500000)){
+        yield encoder.encode(write(batch,{delimiter})+'\r\n')
+        signal?.throwIfAborted()
+        batch=[];size=0
+      }
+      size+=cost+(batch.length?2:0)
+      batch.push(current)
+    }
+    signal?.throwIfAborted()
+    if(batch.length)yield encoder.encode(write(batch,{delimiter}))
+  }
+  return {parse,records,write,stream,inspect,autoRecords,writeStream}
 }
