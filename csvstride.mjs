@@ -184,5 +184,18 @@ export async function createCsvstride(source = new URL('./csvstride.wasm', impor
     signal?.throwIfAborted()
     if(batch.length)yield encoder.encode(write(batch,{delimiter}))
   }
-  return {parse,records,write,stream,inspect,autoRecords,writeStream}
+  function scaled(text,scale){
+    if(typeof text!=='string'||text.length>32||!Number.isInteger(scale)||scale<0||scale>12)
+      throw RangeError('Invalid decimal or scale')
+    const token=bytes(text)
+    if(token.length>32)throw RangeError('Invalid decimal')
+    const p=e.blood_alloc(40,8)
+    if(!p)throw RangeError('Cannot allocate decimal buffer')
+    try{
+      new Uint8Array(e.memory.buffer,p,token.length).set(token)
+      if(e.csv_scaled(p,token.length,scale,p+32,1)!==1)throw RangeError('Invalid or out-of-range decimal')
+      return Number(new BigInt64Array(e.memory.buffer,p+32,1)[0])
+    }finally{e.blood_free(p,40)}
+  }
+  return {parse,records,write,stream,inspect,autoRecords,writeStream,scaled}
 }
